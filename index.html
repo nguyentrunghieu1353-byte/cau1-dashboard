@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Theo dõi Câu 1</title>
+<style>
+/* VOICE: clinical bedside monitor, calm and exact
+   IDEA: a patient monitor screen: big vital numbers, one trace, a status lamp
+   PICTURE: the live HR/SpO2 trace of the last 10 minutes
+   COLOUR and TYPE: white ground, ink #14110f, heart red #d62839, oxygen blue #1d5fd8; system sans, tabular figures
+   LAYOUT: status line, vitals row, trace, latest rows; one column on phones */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0f14);--ink:light-dark(#14110f,#eef0f4);--mute:light-dark(#646a73,#9aa1ad);--line:light-dark(#e3e5e8,#262a33);--card:light-dark(#f6f7f8,#151922);--hr:#d62839;--sp:#1d5fd8;--ok:#138a4a;--warn:#b26b00;--bad:#c62828}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.band{padding:clamp(18px,3vw,40px) max(4vw,14px);max-width:1100px;margin:0 auto}
+h1{font-size:clamp(24px,4vw,36px);line-height:1.1;margin:0 0 6px;text-wrap:balance}
+.sub{color:var(--mute);font-size:14px;margin:0}
+.status{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 18px;font-size:15px}
+.lamp{width:12px;height:12px;border-radius:50%;background:var(--mute);flex:none}
+.lamp.ok{background:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 22%,transparent)}
+.lamp.warn{background:var(--warn)}.lamp.bad{background:var(--bad)}
+.vitals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.v{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.v .k{font-size:14px;color:var(--mute)}
+.v .n{font-size:clamp(34px,6vw,52px);font-weight:650;line-height:1.05;font-variant-numeric:tabular-nums;white-space:nowrap}
+.v .n small{font-size:16px;font-weight:400;color:var(--mute);margin-left:4px}
+.v .d{font-size:13px;color:var(--mute);margin-top:4px}
+#hr .n{color:var(--hr)}#sp .n{color:var(--sp)}
+#uid .n{font-size:clamp(20px,3.4vw,28px);padding-top:10px}
+.fig{position:relative;min-height:300px;margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;gap:16px;font-size:14px;color:var(--mute);margin:10px 0 0;flex-wrap:wrap}
+.legend i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:6px}
+h2{font-size:18px;margin:26px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{color:var(--mute);font-weight:500}
+.scroll{overflow-x:auto}
+details{margin-top:26px;border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer;color:var(--mute);min-height:44px;display:flex;align-items:center}
+label{display:block;font-size:14px;margin:10px 0 4px}
+input{width:100%;font:16px system-ui;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+button{font:15px system-ui;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer;margin:12px 8px 0 0}
+button.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--sp);outline-offset:2px}
+.err{color:var(--bad);font-size:14px}
+@media(max-width:700px){.vitals{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (prefers-reduced-motion:no-preference){.lamp.ok{animation:pulse 1.6s ease-in-out infinite}@keyframes pulse{50%{opacity:.45}}}
+</style>
+</head>
+<body>
+<main class="band">
+  <h1>Theo dõi trực tiếp – CAU1-HR</h1>
+  <p class="sub">Dữ liệu đọc thẳng từ CSDL online (Supabase), tự cập nhật mỗi 3 giây.</p>
+  <div class="status"><span class="lamp" id="lamp"></span><span id="stxt">Đang khởi động…</span><span class="sub" id="age"></span></div>
+
+  <section class="vitals" aria-label="Giá trị mới nhất">
+    <div class="v" id="hr"><div class="k">Nhịp tim</div><div class="n"><span>--</span><small>bpm</small></div><div class="d"></div></div>
+    <div class="v" id="sp"><div class="k">SpO2</div><div class="n"><span>--</span><small>%</small></div><div class="d"></div></div>
+    <div class="v" id="tc"><div class="k">Nhiệt độ chip</div><div class="n"><span>--</span><small>°C</small></div><div class="d"></div></div>
+    <div class="v" id="uid"><div class="k">Thẻ RFID</div><div class="n"><span>--</span></div><div class="d"></div></div>
+  </section>
+
+  <div class="fig" id="fig"><svg id="chart" role="img" aria-label="Nhịp tim và SpO2 10 phút gần nhất"></svg></div>
+  <div class="legend"><span><i style="background:var(--hr)"></i>Nhịp tim (bpm, trục trái)</span><span><i style="background:var(--sp)"></i>SpO2 (%, trục phải)</span><span id="cnt"></span></div>
+
+  <h2>10 bản ghi mới nhất</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Thời gian</th><th>Seq</th><th>HR</th><th>SpO2</th><th>Nhiệt độ</th><th>Ngón tay</th><th>Thẻ</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table></div>
+
+  <details id="setup">
+    <summary>Cài đặt kết nối</summary>
+    <p class="sub">Chỉ cần khoá <b>publishable</b> và khoá <b>chỉ-đọc</b> (viewer). Thông tin lưu trong trình duyệt này, không nằm trong mã nguồn trang.</p>
+    <form id="form">
+      <label for="f-url">Project URL</label><input id="f-url" placeholder="https://xxxx.supabase.co" autocomplete="off">
+      <label for="f-key">Publishable key</label><input id="f-key" placeholder="sb_publishable_…" autocomplete="off">
+      <label for="f-vk">Viewer key (chỉ đọc)</label><input id="f-vk" placeholder="view-…" autocomplete="off">
+      <button class="primary" type="submit">Lưu và kết nối</button><button type="button" id="clear">Xoá cài đặt</button>
+    </form>
+  </details>
+</main>
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = {
+  get(){ try { return JSON.parse(localStorage.getItem('cau1cfg') || 'null'); } catch { return null; } },
+  set(c){ try { localStorage.setItem('cau1cfg', JSON.stringify(c)); } catch {} },
+  clear(){ try { localStorage.removeItem('cau1cfg'); } catch {} }
+};
+
+// One-time setup link: #cfg=<base64 JSON>. Saved locally, then removed from the address bar.
+(function readHash(){
+  const m = location.hash.match(/^#cfg=([A-Za-z0-9+/=_-]+)$/);
+  if (!m) return;
+  try {
+    const c = JSON.parse(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')));
+    if (c.url && c.key && c.vk) store.set(c);
+  } catch {}
+  history.replaceState(null, '', location.pathname + location.search);
+})();
+
+let cfg = store.get();
+const fill = () => { $('f-url').value = cfg?.url || ''; $('f-key').value = cfg?.key || ''; $('f-vk').value = cfg?.vk || ''; };
+fill();
+if (!cfg) $('setup').open = true;
+
+$('form').addEventListener('submit', e => {
+  e.preventDefault();
+  const c = { url: $('f-url').value.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, ''), key: $('f-key').value.trim(), vk: $('f-vk').value.trim() };
+  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(c.url) || !c.key || !c.vk) { setStatus('bad', 'Thông tin chưa đúng định dạng'); return; }
+  cfg = c; store.set(c); $('setup').open = false; delay = 3000; tick();
+});
+$('clear').addEventListener('click', () => { store.clear(); cfg = null; fill(); setStatus('', 'Chưa cài đặt kết nối'); });
+
+function setStatus(kind, text){ $('lamp').className = 'lamp ' + kind; $('stxt').textContent = text; }
+const parseTs = s => new Date(String(s).replace(' ', 'T'));   // PC local time, no zone
+const fmtT = d => d.toLocaleTimeString('vi-VN', { hour12: false });
+
+let rows = [], delay = 3000, timer = null;
+
+async function tick(){
+  clearTimeout(timer);
+  if (!cfg) { setStatus('', 'Chưa cài đặt kết nối – mở "Cài đặt kết nối" bên dưới'); return; }
+  const url = cfg.url + '/rest/v1/measurements?select=ts,seq,finger,hr,hr_valid,spo2,spo2_valid,temp_c,uid&order=ts.desc&limit=700';
+  try {
+    const r = await fetch(url, { headers: { apikey: cfg.key, 'x-viewer-key': cfg.vk }, cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    rows = await r.json();
+    if (!Array.isArray(rows)) throw new Error('dữ liệu không hợp lệ');
+    delay = 3000;
+    render();
+  } catch (e) {
+    delay = Math.min(delay * 2, 30000);
+    setStatus('bad', 'Không đọc được máy chủ (' + e.message + '), thử lại sau ' + Math.round(delay / 1000) + ' s');
+  }
+  timer = setTimeout(tick, delay);
+}
+
+function setVital(id, value, detail){
+  const el = $(id);
+  el.querySelector('.n span').textContent = value;
+  el.querySelector('.d').textContent = detail;
+}
+
+function render(){
+  if (!rows.length) { setStatus('warn', 'Đã kết nối – chưa có dữ liệu'); return; }
+  const last = rows[0];
+  const age = (Date.now() - parseTs(last.ts)) / 1000;
+  if (age > 15) {
+    setStatus('warn', 'Đã kết nối – dữ liệu không mới (thiết bị hoặc app PC đang tắt?)');
+  } else {
+    setStatus('ok', 'Đang cập nhật');
+  }
+  $('age').textContent = 'Bản ghi mới nhất lúc ' + fmtT(parseTs(last.ts)) + ' (cách đây ' + Math.max(0, Math.round(age)) + ' s)';
+
+  const okHr = r => r.hr_valid === 1 && r.hr >= 30 && r.hr <= 220;
+  const okSp = r => r.spo2_valid === 1 && r.spo2 >= 70 && r.spo2 <= 100;
+  setVital('hr', okHr(last) ? String(last.hr) : '--', last.finger ? (okHr(last) ? 'Đã có ngón tay' : 'Đang đo…') : 'Chưa đặt ngón tay');
+  setVital('sp', okSp(last) ? String(last.spo2) : '--', okSp(last) ? 'Trung vị 5 nhịp' : '');
+  setVital('tc', last.temp_c == null ? '--' : Number(last.temp_c).toFixed(1), 'Nhiệt độ của chip MAX30102');
+  setVital('uid', last.uid || 'Không có thẻ', last.uid ? 'Đang đặt trên đầu đọc' : '');
+
+  $('rows').innerHTML = '';
+  for (const r of rows.slice(0, 10)) {
+    const tr = document.createElement('tr');
+    const cells = [fmtT(parseTs(r.ts)), r.seq, okHr(r) ? r.hr : '–', okSp(r) ? r.spo2 : '–',
+                   r.temp_c == null ? '–' : Number(r.temp_c).toFixed(1) + ' °C', r.finger ? 'có' : 'không', r.uid || '–'];
+    for (const c of cells) { const td = document.createElement('td'); td.textContent = String(c); tr.appendChild(td); }
+    $('rows').appendChild(tr);
+  }
+  draw();
+}
+
+const svg = $('chart');
+function draw(){
+  const W = svg.clientWidth, H = svg.clientHeight;
+  if (!W || !H) return;
+  const now = Date.now(), span = 10 * 60 * 1000;
+  const pts = rows.map(r => ({ t: parseTs(r.ts).getTime(), hr: r.hr_valid === 1 && r.hr >= 30 && r.hr <= 220 ? r.hr : null,
+                               sp: r.spo2_valid === 1 && r.spo2 >= 70 && r.spo2 <= 100 ? r.spo2 : null }))
+                  .filter(p => now - p.t <= span).sort((a, b) => a.t - b.t);
+  $('cnt').textContent = pts.length + ' bản ghi trong 10 phút';
+  const L = 44, R = 44, T = 16, B = 30, x = t => L + (W - L - R) * (1 - (now - t) / span);
+  const yHr = v => T + (H - T - B) * (1 - (v - 40) / (180 - 40));
+  const ySp = v => T + (H - T - B) * (1 - (v - 80) / (100 - 80));
+  const line = (key, y) => {
+    let d = '', pen = false, prev = null;
+    for (const p of pts) {
+      const v = p[key];
+      if (v == null || (prev && p.t - prev > 5000)) pen = false;
+      if (v != null) { d += (pen ? 'L' : 'M') + x(p.t).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; }
+      prev = p.t;
+    }
+    return d;
+  };
+  const narrow = W < 520;
+  let g = '';
+  for (const v of [60, 100, 140]) g += `<line x1="${L}" x2="${W - R}" y1="${yHr(v)}" y2="${yHr(v)}" stroke="var(--line)"/>` +
+       (narrow ? '' : `<text x="${L - 6}" y="${yHr(v) + 4}" text-anchor="end" font-size="12" fill="var(--hr)">${v}</text>`);
+  if (!narrow) for (const v of [90, 95, 100]) g += `<text x="${W - R + 6}" y="${ySp(v) + 4}" font-size="12" fill="var(--sp)">${v}</text>`;
+  g += `<text x="${L}" y="${H - 8}" font-size="12" fill="var(--mute)">${narrow ? '-10′' : '10 phút trước'}</text>` +
+       `<text x="${W - R}" y="${H - 8}" text-anchor="end" font-size="12" fill="var(--mute)">bây giờ</text>`;
+  g += `<path d="${line('sp', ySp)}" fill="none" stroke="var(--sp)" stroke-width="2"/>`;
+  g += `<path d="${line('hr', yHr)}" fill="none" stroke="var(--hr)" stroke-width="2.4"/>`;
+  if (!pts.some(p => p.hr != null || p.sp != null)) {
+    g += `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" font-size="15" fill="var(--mute)">Chưa có số đo hợp lệ trong 10 phút – đặt ngón tay lên cảm biến</text>`;
+  }
+  svg.innerHTML = g;
+}
+const ro = new ResizeObserver(draw); ro.observe(svg);
+setInterval(() => { if (rows.length) render(); }, 1000);   // keep the "x s ago" line moving
+tick();
+}
+</script>
+</body>
+</html>
