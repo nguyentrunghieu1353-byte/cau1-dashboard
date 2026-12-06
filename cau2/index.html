@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f3b57">
+<title>Câu 2 – Định vị trong nhà bằng BLE</title>
+<style>
+  :root { --bg:#f3f5f8; --card:#fff; --ink:#1d2733; --muted:#6b7785; --red:#e74c3c; --accent:#1f3b57; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--accent); color:#fff; padding:10px 14px; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0; }
+  header .sub { font-size:12px; opacity:.8; }
+  main { padding:10px; max-width:1100px; margin:0 auto; display:grid; gap:10px; }
+  @media (min-width: 900px) { main { grid-template-columns: 1fr 360px; } }
+  .card { background:var(--card); border-radius:12px; padding:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .room { font-size:30px; font-weight:800; color:var(--red); line-height:1.1; }
+  .muted { color:var(--muted); font-size:13px; }
+  canvas { width:100%; aspect-ratio: 1 / 1; display:block; touch-action: manipulation; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  button { font: inherit; font-size:14px; border:0; border-radius:9px; padding:9px 12px; background:var(--accent); color:#fff; }
+  button.sec { background:#e3e8ee; color:var(--ink); }
+  button:disabled { opacity:.5; }
+  .beacons { display:grid; gap:8px; }
+  .bc { border-left:5px solid #999; padding:8px 10px; border-radius:8px; background:#fafbfc; }
+  .bc h3 { margin:0 0 4px; font-size:15px; display:flex; justify-content:space-between; }
+  .bc .grid { display:grid; grid-template-columns: auto 1fr; gap:2px 10px; font-size:13px; }
+  .bc .grid span:nth-child(odd) { color:var(--muted); }
+  .pill { font-size:11px; padding:2px 7px; border-radius:10px; background:#ddd; }
+  .pill.on { background:#d4f3dd; color:#17803d; } .pill.off { background:#f8d7d3; color:#a02a1d; }
+  .big { font-size:20px; font-weight:700; }
+  label { font-size:13px; display:block; margin-top:8px; }
+  input[type=range] { width:100%; }
+  input[type=number], select { font: inherit; font-size:14px; width:70px; padding:4px; }
+  textarea { width:100%; height:180px; font-family: ui-monospace, Consolas, monospace; font-size:12px; }
+  details summary { cursor:pointer; font-weight:600; }
+  .warn { background:#fff4e0; border:1px solid #f0c36d; border-radius:10px; padding:10px; font-size:13px; }
+  .warn ol { margin:6px 0 0 18px; padding:0; }
+  .status { font-size:12px; color:var(--muted); margin-top:6px; min-height:16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Câu 2 – Định vị trong nhà bằng BLE</h1>
+  <div class="sub">Quét beacon CAU2-N1..N3 · lọc Kalman · bình phương tối thiểu có trọng số</div>
+</header>
+
+<main>
+  <section>
+    <div class="card">
+      <div class="muted">Bạn đang ở</div>
+      <div class="room" id="room">—</div>
+      <div class="muted" id="pos">Bấm “Bắt đầu quét”</div>
+      <div class="btns">
+        <button id="btnScan">Bắt đầu quét</button>
+        <button id="btnDemo" class="sec">Giả lập</button>
+        <button id="btnStop" class="sec" disabled>Dừng</button>
+        <button id="btnCsv" class="sec">Tải log CSV</button>
+      </div>
+      <div class="status" id="status"></div>
+      <div class="warn" id="unsupported" hidden>
+        Trình duyệt này chưa bật <b>Web Bluetooth Scanning</b>. Trên điện thoại Android:
+        <ol>
+          <li>Mở <b>Chrome</b>, gõ vào thanh địa chỉ: <code>chrome://flags/#enable-experimental-web-platform-features</code></li>
+          <li>Chọn <b>Enabled</b> → bấm <b>Relaunch</b>.</li>
+          <li>Bật <b>Bluetooth</b> và <b>Vị trí (Location)</b> của điện thoại; cho Chrome quyền <b>Thiết bị ở gần</b> và <b>Vị trí</b>.</li>
+          <li>Mở lại trang này và bấm “Bắt đầu quét”.</li>
+        </ol>
+        iPhone (Safari/Chrome iOS) không hỗ trợ quét BLE từ web – chỉ dùng được nút <b>Giả lập</b>.
+      </div>
+    </div>
+    <div class="card" style="margin-top:10px; padding:6px">
+      <canvas id="map" width="800" height="800"></canvas>
+    </div>
+  </section>
+
+  <aside>
+    <div class="beacons" id="beacons"></div>
+
+    <div class="card" style="margin-top:10px">
+      <details>
+        <summary>Thiết lập</summary>
+        <label>Hệ số suy hao n: <b id="nVal"></b> (2 = phòng trống, 3 = nhiều vật cản)
+          <input type="range" id="n" min="1.6" max="4" step="0.05">
+        </label>
+        <label>Mỗi ô bản đồ = <input type="number" id="unit" step="0.1" min="0.1"> m</label>
+        <label>Hiệu chỉnh RSSI@1m – đứng cách beacon đúng 1 m, chọn node rồi bấm:
+          <select id="calNode"></select> <button id="btnCal" class="sec">Hiệu chỉnh</button>
+          <button id="btnCalReset" class="sec">Xoá hiệu chỉnh</button>
+        </label>
+        <details style="margin-top:10px">
+          <summary>Bản đồ (JSON: beacon, phòng, tường)</summary>
+          <textarea id="mapJson"></textarea>
+          <div class="btns">
+            <button id="btnMapSave" class="sec">Áp dụng</button>
+            <button id="btnMapReset" class="sec">Về bản đồ của đề</button>
+          </div>
+        </details>
+      </details>
+    </div>
+  </aside>
+</main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// Cấu hình (lưu trong localStorage của trình duyệt)
+// ---------------------------------------------------------------------------
+const COMPANY_ID = 0x02FF, FORMAT_CAU2 = 0xC2, TEMP_NONE = -32768, STALE_MS = 5000;
+const ST = { FINGER:1, HR:2, SPO2:4, CARD:8, MAX:16, RFID:32 };
+const COLORS = { 1:"#1f77b4", 2:"#2ca02c", 3:"#d62728" };
+const DEFAULT_MAP = {
+  width: 8, height: 8,
+  beacons: { "1": {x:0, y:8}, "2": {x:8, y:8}, "3": {x:8, y:0} },
+  rooms: [
+    {name:"Phòng 1", x0:0, y0:0, x1:4, y1:4, color:"#e8f1fb"},
+    {name:"Phòng 2", x0:4, y0:0, x1:8, y1:4, color:"#eaf7ee"},
+    {name:"Phòng 3", x0:4, y0:4, x1:8, y1:8, color:"#fdf3e4"},
+    {name:"Phòng 4", x0:0, y0:4, x1:4, y1:8, color:"#f6ecf8"}
+  ],
+  walls: [[4,0,4,3],[4,5,4,8],[0,4,3,4],[5,4,8,4]]
+};
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("cau2_" + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { localStorage.setItem("cau2_" + k, JSON.stringify(v)); }
+};
+let MAP = store.get("map", DEFAULT_MAP);
+let N = store.get("n", 2.5);
+let UNIT = store.get("unit", 1.0);
+let CAL = store.get("cal", {});          // node -> RSSI@1m hiệu chỉnh trên điện thoại
+
+// ---------------------------------------------------------------------------
+// Giải mã gói, lọc, tính vị trí
+// ---------------------------------------------------------------------------
+function decode(dv) {
+  if (dv.byteLength < 11 || dv.getUint8(0) !== FORMAT_CAU2) return null;
+  const tMax = dv.getInt16(6, true), tEnv = dv.getInt16(8, true);
+  return {
+    node: dv.getUint8(1), seq: dv.getUint8(2), status: dv.getUint8(3),
+    hr: dv.getUint8(4), spo2: dv.getUint8(5),
+    tMax: tMax === TEMP_NONE ? null : tMax / 100,
+    tEnv: tEnv === TEMP_NONE ? null : tEnv / 100,
+    rssi1m: dv.getInt8(10)
+  };
+}
+
+class Kalman { // RSSI gần như không đổi + nhiễu đo
+  constructor(q = 0.6, r = 12) { this.q = q; this.r = r; this.x = null; this.p = 1; }
+  update(z) {
+    if (this.x === null) { this.x = z; this.p = this.r; return z; }
+    this.p += this.q;
+    const k = this.p / (this.p + this.r);
+    this.x += k * (z - this.x);
+    this.p *= (1 - k);
+    return this.x;
+  }
+}
+
+const rssiToDist = (rssi, r1, n) => Math.min(Math.max(10 ** ((r1 - rssi) / (10 * n)), 0.1), 30);
+
+function locate(anchors, dists, W, H) {
+  if (!anchors.length) return null;
+  const w = dists.map(d => 1 / Math.max(d, 0.3) ** 2);
+  const sw = w.reduce((a, b) => a + b, 0);
+  let x = anchors.reduce((s, a, i) => s + a[0] * w[i], 0) / sw;
+  let y = anchors.reduce((s, a, i) => s + a[1] * w[i], 0) / sw;
+  if (anchors.length >= 3) {
+    for (let it = 0; it < 30; it++) {        // Gauss–Newton (Levenberg nhẹ)
+      let a = 0, b = 0, d = 0, gx0 = 0, gy0 = 0;
+      anchors.forEach(([ax, ay], i) => {
+        const dx = x - ax, dy = y - ay, r = Math.hypot(dx, dy) || 1e-6;
+        const gx = dx / r, gy = dy / r, res = r - dists[i];
+        a += w[i] * gx * gx; b += w[i] * gx * gy; d += w[i] * gy * gy;
+        gx0 += w[i] * gx * res; gy0 += w[i] * gy * res;
+      });
+      const lam = 1e-3 * (a + d) + 1e-9; a += lam; d += lam;
+      const det = a * d - b * b;
+      if (Math.abs(det) < 1e-12) break;
+      const sx = (d * gx0 - b * gy0) / det, sy = (a * gy0 - b * gx0) / det;
+      x -= sx; y -= sy;
+      if (Math.abs(sx) + Math.abs(sy) < 1e-4) break;
+    }
+  }
+  return [Math.min(Math.max(x, 0), W), Math.min(Math.max(y, 0), H)];
+}
+
+const roomOf = (x, y) => (MAP.rooms.find(r => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) || {name:"Ngoài bản đồ"}).name;
+
+// ---------------------------------------------------------------------------
+// Trạng thái
+// ---------------------------------------------------------------------------
+const beacons = {};
+function resetBeacons() {
+  for (const k of Object.keys(beacons)) delete beacons[k];
+  for (const k of Object.keys(MAP.beacons)) beacons[k] = { node:+k, kf:new Kalman(), last:null, rssiF:null, samples:[], count:0 };
+}
+resetBeacons();
+let pos = null, trail = [], log = [], scan = null, demoTimer = null, wakeLock = null, lastLog = 0;
+const $ = id => document.getElementById(id);
+const setStatus = t => $("status").textContent = t;
+const r1Of = b => CAL[b.node] ?? (b.last ? b.last.rssi1m : -59);
+const fresh = (b, now) => b.last && now - b.last.t < STALE_MS;
+
+function onPacket(p) {
+  const b = beacons[p.node];
+  if (!b) return;                      // node không có trong bản đồ
+  b.last = p; b.count++;
+  b.rssiF = b.kf.update(p.rssi);
+  b.samples.push([p.t, p.rssi]);
+  b.samples = b.samples.filter(s => p.t - s[0] < 10000);
+}
+
+// ---------------------------------------------------------------------------
+// Quét BLE thật (Web Bluetooth Scanning – Chrome Android có bật cờ)
+// ---------------------------------------------------------------------------
+function onAdv(ev) {
+  const dv = ev.manufacturerData && ev.manufacturerData.get(COMPANY_ID);
+  if (!dv || ev.rssi === undefined || ev.rssi === null) return;
+  const p = decode(dv);
+  if (!p) return;
+  p.rssi = ev.rssi; p.t = Date.now();
+  onPacket(p);
+}
+
+async function startScan() {
+  if (!navigator.bluetooth || !navigator.bluetooth.requestLEScan) {
+    $("unsupported").hidden = false;
+    setStatus("Không có requestLEScan trong trình duyệt này.");
+    return;
+  }
+  stopAll();
+  try {
+    try {
+      scan = await navigator.bluetooth.requestLEScan({
+        filters: [{ manufacturerData: [{ companyIdentifier: COMPANY_ID }] }],
+        keepRepeatedDevices: true
+      });
+    } catch (e) {
+      if (e.name === "NotAllowedError") throw e;
+      scan = await navigator.bluetooth.requestLEScan({ acceptAllAdvertisements: true, keepRepeatedDevices: true });
+    }
+    navigator.bluetooth.addEventListener("advertisementreceived", onAdv);
+    setStatus("Đang quét BLE...");
+    $("btnStop").disabled = false;
+    keepAwake();
+  } catch (e) {
+    setStatus("Lỗi quét: " + e.name + " – " + e.message + ". Kiểm tra Bluetooth, Vị trí và quyền của Chrome.");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Giả lập (để thử giao diện trên bất kỳ trình duyệt nào, kể cả iPhone)
+// ---------------------------------------------------------------------------
+function startDemo() {
+  stopAll();
+  const path = [[2,2],[6,2],[6,6],[2,6]], t0 = Date.now();
+  let seq = 0;
+  const gauss = () => Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random());
+  demoTimer = setInterval(() => {
+    const t = (Date.now() - t0) / 8000, i = Math.floor(t) % 4, f = t - Math.floor(t);
+    const [x0, y0] = path[i], [x1, y1] = path[(i + 1) % 4];
+    const px = x0 + (x1 - x0) * f, py = y0 + (y1 - y0) * f;
+    seq = (seq + 1) & 255;
+    for (const [k, b] of Object.entries(MAP.beacons)) {
+      const d = Math.max(Math.hypot(px - b.x, py - b.y) * UNIT, 0.2);
+      onPacket({ node:+k, seq, status: ST.MAX, hr:0, spo2:0, tMax:null,
+                 tEnv: 28 + +k + Math.random() * 0.4 - 0.2, rssi1m:-59,
+                 rssi: Math.round(-59 - 10 * N * Math.log10(d) + 3 * gauss()), t: Date.now() });
+    }
+  }, 400);
+  setStatus("CHẾ ĐỘ GIẢ LẬP – người đi vòng quanh 4 phòng");
+  $("btnStop").disabled = false;
+}
+
+function stopAll() {
+  if (scan) { try { scan.stop(); } catch {} scan = null; navigator.bluetooth.removeEventListener("advertisementreceived", onAdv); }
+  if (demoTimer) { clearInterval(demoTimer); demoTimer = null; }
+  $("btnStop").disabled = true;
+  resetBeacons(); pos = null; trail = [];
+}
+
+async function keepAwake() {
+  try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && (scan || demoTimer)) keepAwake(); });
+
+// ---------------------------------------------------------------------------
+// Tính toán định kỳ + giao diện
+// ---------------------------------------------------------------------------
+function tick() {
+  const now = Date.now(), anchors = [], dists = [], rl = {};
+  for (const b of Object.values(beacons)) {
+    if (!fresh(b, now)) continue;
+    const bc = MAP.beacons[b.node];
+    anchors.push([bc.x, bc.y]);
+    dists.push(rssiToDist(b.rssiF, r1Of(b), N) / UNIT);
+    rl[b.node] = b.rssiF.toFixed(1);
+  }
+  let p = locate(anchors, dists, MAP.width, MAP.height);
+  if (p) {
+    if (pos) p = [pos[0] + 0.35 * (p[0] - pos[0]), pos[1] + 0.35 * (p[1] - pos[1])];
+    pos = p; trail.push(p); if (trail.length > 40) trail.shift();
+    const room = roomOf(p[0], p[1]);
+    const cell = [Math.min(Math.floor(p[0]), MAP.width - 1), Math.min(Math.floor(p[1]), MAP.height - 1)];
+    $("room").textContent = room;
+    $("pos").textContent = `Toạ độ (${p[0].toFixed(2)}, ${p[1].toFixed(2)}) – ô (${cell})` +
+      (anchors.length < 3 ? ` – chỉ ${anchors.length} beacon, ước lượng thô` : "");
+    if (now - lastLog >= 1000) {
+      lastLog = now;
+      log.push([new Date(now).toISOString(), p[0].toFixed(2), p[1].toFixed(2), room, rl[1] ?? "", rl[2] ?? "", rl[3] ?? ""]);
+    }
+  } else if (scan || demoTimer) {
+    $("room").textContent = "—";
+    $("pos").textContent = "Chưa thấy beacon nào";
+  }
+  renderCards(now);
+  draw(now);
+}
+
+function renderCards(now) {
+  const box = $("beacons");
+  if (box.childElementCount !== Object.keys(beacons).length) {
+    box.innerHTML = Object.keys(beacons).map(k =>
+      `<div class="card bc" id="bc${k}" style="border-left-color:${COLORS[k] || '#999'}"></div>`).join("");
+  }
+  for (const b of Object.values(beacons)) {
+    const el = $("bc" + b.node), bc = MAP.beacons[b.node], on = fresh(b, now), p = b.last;
+    let rows = `<span>Vị trí đặt</span><span>(${bc.x}, ${bc.y})</span>`;
+    if (p) {
+      const d = rssiToDist(b.rssiF, r1Of(b), N);
+      rows += `<span>Nhiệt độ MT</span><span class="big">${p.tEnv !== null ? p.tEnv.toFixed(1) + " °C" : "—"}</span>
+        <span>RSSI</span><span>${p.rssi} dBm (lọc ${b.rssiF.toFixed(1)})</span>
+        <span>Khoảng cách</span><span>${d.toFixed(2)} m (RSSI@1m ${r1Of(b)}${CAL[b.node] !== undefined ? ", đã hiệu chỉnh" : ""})</span>`;
+      if (p.status & ST.MAX) {
+        rows += `<span>Nhịp tim</span><span>${p.status & ST.HR ? p.hr + " bpm" : "— (chưa đặt tay)"}</span>
+          <span>SpO2</span><span>${p.status & ST.SPO2 ? p.spo2 + " %" : "—"}</span>`;
+        if (p.tMax !== null) rows += `<span>Nhiệt MAX30102</span><span>${p.tMax.toFixed(1)} °C</span>`;
+      }
+      if (p.status & ST.RFID) rows += `<span>Thẻ RFID</span><span>${p.status & ST.CARD ? "CÓ THẺ" : "không"}</span>`;
+      rows += `<span>Gói nhận</span><span>${b.count} (seq ${p.seq})</span>`;
+    }
+    el.innerHTML = `<h3>CAU2-N${b.node} <span class="pill ${on ? "on" : "off"}">${on ? "đang phát" : (p ? "mất tín hiệu" : "chưa thấy")}</span></h3>
+      <div class="grid">${rows}</div>`;
+  }
+}
+
+function draw(now) {
+  const cv = $("map"), dpr = window.devicePixelRatio || 1;
+  const cssW = cv.clientWidth, cssH = cv.clientHeight;
+  if (cv.width !== Math.round(cssW * dpr)) { cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, cssW, cssH);
+  const pad = 30, s = Math.min((cssW - 2 * pad) / MAP.width, (cssH - 2 * pad) / MAP.height);
+  const ox = (cssW - s * MAP.width) / 2, oy = (cssH + s * MAP.height) / 2;
+  const P = (x, y) => [ox + x * s, oy - y * s];
+
+  g.textAlign = "center"; g.textBaseline = "middle";
+  for (const r of MAP.rooms) {
+    const [x0, y0] = P(r.x0, r.y1), [x1, y1] = P(r.x1, r.y0);
+    g.fillStyle = r.color || "#f4f4f4"; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+    g.fillStyle = "#8a8a8a"; g.font = `bold ${Math.max(12, s * 0.38)}px system-ui`;
+    const [cx, cy] = P((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2); g.fillText(r.name, cx, cy);
+  }
+  g.strokeStyle = "#d4d4d4"; g.lineWidth = 1; g.fillStyle = "#666"; g.font = "11px system-ui";
+  for (let i = 0; i <= MAP.width; i++) { const [a, b] = P(i, 0), [c, d] = P(i, MAP.height); g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); g.fillText(i, a, b + 12); }
+  for (let j = 0; j <= MAP.height; j++) { const [a, b] = P(0, j), [c, d] = P(MAP.width, j); g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); g.fillText(j, a - 12, b); }
+  g.strokeStyle = "#333"; g.lineWidth = 2; { const [a, b] = P(0, MAP.height); g.strokeRect(a, b, s * MAP.width, s * MAP.height); }
+  g.strokeStyle = "#222"; g.lineWidth = Math.max(4, s * 0.08); g.lineCap = "butt";
+  for (const [x0, y0, x1, y1] of MAP.walls || []) { const [a, b] = P(x0, y0), [c, d] = P(x1, y1); g.beginPath(); g.moveTo(a, b); g.lineTo(c, d); g.stroke(); }
+
+  for (const b of Object.values(beacons)) {
+    const bc = MAP.beacons[b.node], [bx, by] = P(bc.x, bc.y), col = COLORS[b.node] || "#000", on = fresh(b, now);
+    if (on) {
+      const rr = rssiToDist(b.rssiF, r1Of(b), N) / UNIT * s;
+      g.setLineDash([5, 5]); g.strokeStyle = col; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(bx, by, rr, 0, 2 * Math.PI); g.stroke(); g.setLineDash([]);
+    }
+    g.fillStyle = on ? "#7cb342" : "#bbb"; g.strokeStyle = col; g.lineWidth = 3;
+    g.beginPath(); g.arc(bx, by, 13, 0, 2 * Math.PI); g.fill(); g.stroke();
+    g.fillStyle = "#000"; g.font = "bold 11px system-ui"; g.fillText("N" + b.node, bx, by);
+    if (b.last && b.last.tEnv !== null) {
+      g.fillStyle = col; g.font = "bold 13px system-ui";
+      g.fillText(b.last.tEnv.toFixed(1) + "°C", bx, bc.y >= MAP.height / 2 ? by - 24 : by + 24);
+    }
+  }
+  if (trail.length > 1) {
+    g.strokeStyle = "#f1948a"; g.lineWidth = 2; g.beginPath();
+    trail.forEach(([x, y], i) => { const [a, b] = P(x, y); i ? g.lineTo(a, b) : g.moveTo(a, b); }); g.stroke();
+  }
+  if (pos) {
+    const [ux, uy] = P(pos[0], pos[1]);
+    g.fillStyle = "#e74c3c"; g.strokeStyle = "#fff"; g.lineWidth = 3;
+    g.beginPath(); g.arc(ux, uy, 11, 0, 2 * Math.PI); g.fill(); g.stroke();
+    g.fillStyle = "#c0392b"; g.font = "bold 13px system-ui";
+    g.fillText(`(${pos[0].toFixed(1)}, ${pos[1].toFixed(1)})`, ux, uy - 22);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Thiết lập
+// ---------------------------------------------------------------------------
+function loadSettingsUi() {
+  $("n").value = N; $("nVal").textContent = N.toFixed(2);
+  $("unit").value = UNIT;
+  $("calNode").innerHTML = Object.keys(MAP.beacons).map(k => `<option value="${k}">N${k}</option>`).join("");
+  $("mapJson").value = JSON.stringify(MAP, null, 1);
+}
+$("n").oninput = e => { N = +e.target.value; $("nVal").textContent = N.toFixed(2); store.set("n", N); };
+$("unit").onchange = e => { const v = +e.target.value; if (v > 0) { UNIT = v; store.set("unit", v); } };
+$("btnCal").onclick = () => {
+  const k = $("calNode").value, b = beacons[k], now = Date.now();
+  const v = b ? b.samples.filter(s => now - s[0] < 8000).map(s => s[1]).sort((a, c) => a - c) : [];
+  if (v.length < 4) { setStatus(`Hiệu chỉnh N${k}: mới có ${v.length} gói, đợi thêm vài giây.`); return; }
+  CAL[k] = v[Math.floor(v.length / 2)]; store.set("cal", CAL);
+  setStatus(`Đã đặt RSSI@1m của N${k} = ${CAL[k]} dBm (trung vị ${v.length} gói).`);
+};
+$("btnCalReset").onclick = () => { CAL = {}; store.set("cal", CAL); setStatus("Đã xoá hiệu chỉnh – dùng RSSI@1m do beacon phát."); };
+$("btnMapSave").onclick = () => {
+  try {
+    const m = JSON.parse($("mapJson").value);
+    if (!m.width || !m.height || !m.beacons || !Array.isArray(m.rooms)) throw new Error("thiếu width/height/beacons/rooms");
+    MAP = m; store.set("map", MAP); stopAll(); loadSettingsUi(); setStatus("Đã áp dụng bản đồ mới. Bấm quét lại.");
+  } catch (e) { setStatus("JSON bản đồ lỗi: " + e.message); }
+};
+$("btnMapReset").onclick = () => { MAP = DEFAULT_MAP; store.set("map", MAP); stopAll(); loadSettingsUi(); setStatus("Đã về bản đồ của đề."); };
+$("btnCsv").onclick = () => {
+  if (!log.length) { setStatus("Chưa có dữ liệu vị trí để tải."); return; }
+  const csv = "time,x,y,room,rssi_n1,rssi_n2,rssi_n3\n" + log.map(r => r.join(",")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" }));
+  a.download = "log_dinh_vi.csv"; a.click();
+};
+$("btnScan").onclick = startScan;
+$("btnDemo").onclick = startDemo;
+$("btnStop").onclick = () => { stopAll(); setStatus("Đã dừng."); };
+
+if (!navigator.bluetooth || !navigator.bluetooth.requestLEScan) $("unsupported").hidden = false;
+loadSettingsUi();
+if (new URLSearchParams(location.search).has("demo")) startDemo();
+setInterval(tick, 500);
+tick();
+</script>
+</body>
+</html>
