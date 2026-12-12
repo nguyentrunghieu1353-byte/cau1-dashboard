@@ -12,12 +12,13 @@
   header { background:var(--accent); color:#fff; padding:10px 14px; position:sticky; top:0; z-index:5; }
   header h1 { font-size:17px; margin:0; }
   header .sub { font-size:12px; opacity:.8; }
-  main { padding:10px; max-width:1100px; margin:0 auto; display:grid; gap:10px; }
-  @media (min-width: 900px) { main { grid-template-columns: 1fr 360px; } }
+  main { padding:10px; max-width:1100px; margin:0 auto; display:grid; gap:10px; grid-template-columns: minmax(0, 1fr); }
+  main > * { min-width: 0; }
+  @media (min-width: 900px) { main { grid-template-columns: minmax(0, 1fr) 360px; } }
   .card { background:var(--card); border-radius:12px; padding:12px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
   .room { font-size:30px; font-weight:800; color:var(--red); line-height:1.1; }
   .muted { color:var(--muted); font-size:13px; }
-  canvas { width:100%; aspect-ratio: 1 / 1; display:block; touch-action: manipulation; }
+  canvas { width:100%; max-width:100%; aspect-ratio: 1 / 1; display:block; touch-action: manipulation; }
   .btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
   button { font: inherit; font-size:14px; border:0; border-radius:9px; padding:9px 12px; background:var(--accent); color:#fff; }
   button.sec { background:#e3e8ee; color:var(--ink); }
@@ -67,7 +68,10 @@
           <li>Bật <b>Bluetooth</b> và <b>Vị trí (Location)</b> của điện thoại; cho Chrome quyền <b>Thiết bị ở gần</b> và <b>Vị trí</b>.</li>
           <li>Mở lại trang này và bấm “Bắt đầu quét”.</li>
         </ol>
-        iPhone (Safari/Chrome iOS) không hỗ trợ quét BLE từ web – chỉ dùng được nút <b>Giả lập</b>.
+        <b>iPhone:</b> Safari/Chrome iOS không quét BLE được. Cách 1: cài app miễn phí <b>Bluefy – Web BLE Browser</b>
+        (App Store), mở trang này trong Bluefy và bấm “Bắt đầu quét” (nếu Bluefy báo không hỗ trợ thì dùng cách 2).
+        Cách 2: chạy app định vị trên laptop (<code>run_dinh_vi.bat</code>) rồi mở bằng Safari địa chỉ
+        <code>http://&lt;IP laptop&gt;:8000</code> hiện trong app – iPhone sẽ hiển thị vị trí trực tiếp.
       </div>
     </div>
     <div class="card" style="margin-top:10px; padding:6px">
@@ -199,7 +203,12 @@ resetBeacons();
 let pos = null, trail = [], log = [], scan = null, demoTimer = null, wakeLock = null, lastLog = 0;
 const $ = id => document.getElementById(id);
 const setStatus = t => $("status").textContent = t;
-const r1Of = b => CAL[b.node] ?? (b.last ? b.last.rssi1m : -59);
+const r1Of = b => b.r1 ?? CAL[b.node] ?? (b.last ? b.last.rssi1m : -59);
+// Chế độ REMOTE: trang được laptop phục vụ (http://<IP>:8000) – laptop quét BLE
+// và tính vị trí, trang chỉ đọc /state.json để hiển thị (dùng cho iPhone/Safari).
+const REMOTE = location.protocol === "http:" && location.port === "8000" ||
+               new URLSearchParams(location.search).has("remote");
+let remoteOk = 0;
 const fresh = (b, now) => b.last && now - b.last.t < STALE_MS;
 
 function onPacket(p) {
@@ -288,7 +297,47 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // ---------------------------------------------------------------------------
 // Tính toán định kỳ + giao diện
 // ---------------------------------------------------------------------------
+async function pollRemote() {
+  try {
+    const r = await fetch("state.json", { cache: "no-store" });
+    const s = await r.json();
+    const now = Date.now();
+    if (JSON.stringify(s.map) !== JSON.stringify(MAP)) MAP = s.map;
+    N = s.n; UNIT = s.unit;
+    for (const k of Object.keys(beacons)) if (!MAP.beacons[k]) delete beacons[k];
+    for (const k of Object.keys(MAP.beacons)) {
+      const src = s.beacons[k];
+      beacons[k] = src ? { node:+k, last: { ...src.last, tMax: src.last.t_max, tEnv: src.last.t_env, t: now - src.last.age_ms },
+                           rssiF: src.rssiF, count: src.count, r1: src.r1, samples: [] }
+                       : { node:+k, last:null, rssiF:null, count:0, samples:[] };
+    }
+    pos = s.pos; trail = s.trail || [];
+    remoteOk = now;
+    setStatus((s.demo ? "Laptop đang GIẢ LẬP" : "Đang nhận vị trí từ laptop") + " – cập nhật " + new Date(now).toLocaleTimeString());
+  } catch (e) {
+    setStatus("Mất kết nối tới laptop (" + e.message + "). Kiểm tra app trên laptop còn chạy và cùng Wi-Fi.");
+  }
+  const now = Date.now();
+  if (pos) {
+    const room = roomOf(pos[0], pos[1]);
+    const cell = [Math.min(Math.floor(pos[0]), MAP.width - 1), Math.min(Math.floor(pos[1]), MAP.height - 1)];
+    $("room").textContent = now - remoteOk < 3000 ? room : room + " (cũ)";
+    $("pos").textContent = `Toạ độ (${pos[0].toFixed(2)}, ${pos[1].toFixed(2)}) – ô (${cell})`;
+    if (now - lastLog >= 1000 && now - remoteOk < 3000) {
+      lastLog = now;
+      const rl = k => beacons[k] && beacons[k].rssiF !== null ? beacons[k].rssiF.toFixed(1) : "";
+      log.push([new Date(now).toISOString(), pos[0].toFixed(2), pos[1].toFixed(2), room, rl(1), rl(2), rl(3)]);
+    }
+  } else {
+    $("room").textContent = "—";
+    $("pos").textContent = "Laptop chưa tính được vị trí (chưa thấy beacon)";
+  }
+  renderCards(now);
+  draw(now);
+}
+
 function tick() {
+  if (REMOTE) return;
   const now = Date.now(), anchors = [], dists = [], rl = {};
   for (const b of Object.values(beacons)) {
     if (!fresh(b, now)) continue;
@@ -436,11 +485,19 @@ $("btnScan").onclick = startScan;
 $("btnDemo").onclick = startDemo;
 $("btnStop").onclick = () => { stopAll(); setStatus("Đã dừng."); };
 
-if (!navigator.bluetooth || !navigator.bluetooth.requestLEScan) $("unsupported").hidden = false;
-loadSettingsUi();
-if (new URLSearchParams(location.search).has("demo")) startDemo();
-setInterval(tick, 500);
-tick();
+if (REMOTE) {
+  for (const id of ["btnScan", "btnDemo", "btnStop"]) $(id).hidden = true;
+  document.querySelector("header .sub").textContent = "Chế độ xem: laptop quét BLE & tính vị trí, iPhone hiển thị";
+  document.querySelector("aside details").parentElement.hidden = true;   // thiết lập nằm trên app laptop
+  setInterval(pollRemote, 500);
+  pollRemote();
+} else {
+  if (!navigator.bluetooth || !navigator.bluetooth.requestLEScan) $("unsupported").hidden = false;
+  loadSettingsUi();
+  if (new URLSearchParams(location.search).has("demo")) startDemo();
+  setInterval(tick, 500);
+  tick();
+}
 </script>
 </body>
 </html>
